@@ -16,6 +16,7 @@ summary when every family, id and rewrite matches.
 import argparse
 import gzip
 import json
+import struct
 import sys
 import zipfile
 from collections import Counter
@@ -28,6 +29,14 @@ NS = "underground_villages"
 #: 1.21.1 -> 26.3, proved by the pin's own table and recorded in notes.md.
 CHAIN = b"minecraft:chain"
 IRON_CHAIN = b"minecraft:iron_chain"
+#: Forge-only entity attributes in one template, converted to their 26.3
+#: vanilla equivalents (PR #1860 review): `forge:entity_gravity` base 0.08 is
+#: `minecraft:gravity` 0.08; `forge:step_height_addition` base 0.0 on top of
+#: vanilla's 0.6 is `minecraft:step_height` 0.6. Both are byte substitutions.
+FORGE_GRAVITY = b"forge:entity_gravity"
+VANILLA_GRAVITY = b"minecraft:gravity"
+FORGE_STEP = b"forge:step_height_addition"
+VANILLA_STEP = b"minecraft:step_height"
 #: The one structure's rewritten start height.
 START_HEIGHT = {"type": "minecraft:constant", "value": {"absolute": -20}}
 #: GenerationStep.Decoration's order at 26.3 (`structure/start.rs:35`).
@@ -108,6 +117,27 @@ def check_families(jar_files, content):
     check(not extra, f"files carried that the jar does not have: {extra[:5]}")
 
 
+def _len_prefixed(value):
+    return bytes([0, len(value)]) + value
+
+
+def _expected_template(original):
+    """The jar template with only the recorded 26.3 rewrites applied."""
+    expected = original
+    if CHAIN in expected:
+        expected = expected.replace(_len_prefixed(CHAIN), _len_prefixed(IRON_CHAIN))
+    if FORGE_GRAVITY in expected:
+        expected = expected.replace(_len_prefixed(FORGE_GRAVITY),
+                                      _len_prefixed(VANILLA_GRAVITY))
+    if FORGE_STEP in expected:
+        old = (_len_prefixed(FORGE_STEP) + b"\x06\x00\x04base"
+               + struct.pack(">d", 0.0))
+        new = (_len_prefixed(VANILLA_STEP) + b"\x06\x00\x04base"
+               + struct.pack(">d", 0.6))
+        expected = expected.replace(old, new)
+    return expected
+
+
 def check_templates(jar_files, content, tables):
     rewritten = []
     blocks = Counter()
@@ -118,11 +148,27 @@ def check_templates(jar_files, content, tables):
         raw = gzip.decompress(path.read_bytes())
         original = gzip.decompress(jar_files[relative])
         if raw != original:
-            expected = original.replace(bytes([0, len(CHAIN)]) + CHAIN,
-                                        bytes([0, len(IRON_CHAIN)]) + IRON_CHAIN)
-            check(raw == expected, f"{relative}: differs from the jar for a reason other than the chain rename")
+            expected = _expected_template(original)
+            check(raw == expected, f"{relative}: differs from the jar for a reason other than the recorded rewrites (chain, forge attributes)")
             rewritten.append(relative)
         check(CHAIN not in raw, f"{relative}: still names minecraft:chain")
+        check(b"forge:" not in raw, f"{relative}: still names a Forge-only id (forge:...)")
+        # No entity in any template may carry a Forge-only attribute id.
+        template_for_attrs = nbt.read(path)
+        for entity in template_for_attrs.get("entities", []):
+            inner = entity.get("nbt", {})
+            if not isinstance(inner, dict):
+                continue
+            for attr in inner.get("attributes", []) or []:
+                if isinstance(attr, dict) and str(attr.get("id", "")).startswith("forge:"):
+                    check(False, f"{relative}: entity attribute {attr.get('id')} is Forge-only")
+            if relative.endswith("houses/small_house_1.nbt") and inner.get("id") == "minecraft:bat":
+                by_id = {a.get("id"): a.get("base") for a in inner.get("attributes", [])
+                         if isinstance(a, dict)}
+                check(by_id.get("minecraft:gravity") == 0.08,
+                      f"{relative}: bat gravity is {by_id.get('minecraft:gravity')!r}, expected 0.08 (forge:entity_gravity)")
+                check(by_id.get("minecraft:step_height") == 0.6,
+                      f"{relative}: bat step_height is {by_id.get('minecraft:step_height')!r}, expected 0.6 (forge:step_height_addition 0.0 + vanilla 0.6)")
         template = nbt.read(path)
         nbt.size(template)
         for name, count in nbt.block_counts(template).items():
@@ -137,9 +183,9 @@ def check_templates(jar_files, content, tables):
                 continue
             pool = block.get("nbt", {}).get("pool")
             jigsaw_pools[pool] += 1
-    check(len(rewritten) == 3, f"{len(rewritten)} templates were rewritten, expected 3: {rewritten}")
+    check(len(rewritten) == 4, f"{len(rewritten)} templates were rewritten, expected 4 (3 chain + 1 forge attributes): {rewritten}")
     print(f"  templates: {len(blocks)} block ids, {len(entities)} entity kinds, "
-          f"{len(rewritten)} rewritten (chain), {sum(jigsaw_pools.values())} jigsaw cells")
+          f"{len(rewritten)} rewritten (3 chain, 1 forge attributes), {sum(jigsaw_pools.values())} jigsaw cells")
     return jigsaw_pools
 
 
@@ -300,7 +346,9 @@ def main(argv=None):
         print(f"FAIL: {len(failures)} divergence(s) between the jar and the carried content")
         return 1
     print("PASS: every family count matches the jar; the 128 templates are byte-identical "
-          "except the 3 `chain` -> `iron_chain` cells; the structure's start_height is the "
+          "except the 3 `chain` -> `iron_chain` cells and the 1 forge-attribute conversion "
+          "(small_house_1 bat: forge:entity_gravity 0.08 -> minecraft:gravity 0.08, "
+          "forge:step_height_addition 0.0 -> minecraft:step_height 0.6); the structure's start_height is the "
           "port's `minecraft:constant` -20; every block, entity, biome, feature, processor "
           "list and template pool named by the content exists in 26.3")
     return 0

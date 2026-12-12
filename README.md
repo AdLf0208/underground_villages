@@ -16,10 +16,11 @@ spawns its villagers.
 
 - the `underground_villages:underground_village` structure and its random-spread
   set (spacing 32, separation 7, salt 11841195) and six-biome start tag;
-- all 17 template pools and 128 structure templates, with the three target-version
+- all 17 template pools and 128 structure templates, with the target-version
   rewrites (vanilla constant start height -20; `minecraft:chain` →
   `minecraft:iron_chain` in three houses; 26.3 block-state shape in the processor
-  list);
+  list; and, in 0.1.1, the bat's Forge-only attributes in `small_house_1.nbt`
+  converted to `minecraft:gravity` 0.08 / `minecraft:step_height` 0.6);
 - the three vanilla placed features referenced by the pools.
 
 ## What it does not implement
@@ -44,8 +45,10 @@ with the surrounding chunks loaded.
 
 - `underground_villages.hmod` — the delivered package (SHA-256 and size in
   `VALIDATION.md`).
-- `horizon-mod.toml` + `content/` — the flat SDK manifest and the carried
-  `data/` tree.
+- `content/horizon-mod.toml` — the shipped flat SDK manifest (content-only,
+  no `[native]`); the root `horizon-mod.toml` mirrors it and records the
+  `11cd443` pin for the port record only. The carried `data/` tree is in
+  `content/`.
 - `tools/` — the data-contract and jar-fidelity checkers and the in-game
   harness.
 - `FINDINGS.md`, `PLAN.md`, `notes.md`, `VALIDATION.md`, `LICENSE`,

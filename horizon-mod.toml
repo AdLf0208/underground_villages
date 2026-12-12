@@ -3,9 +3,20 @@
 # Licence: MIT (Copyright (c) 2022 Mrbysco); authors Mrbysco, ShyNieke.
 id = "underground_villages"
 name = "Underground Villages Mod"
-version = "0.1.0"
+version = "0.1.1"
 description = """Underground villages: a jigsaw village that generates inside the stone at Y=-20, with streets, houses, town centres, farms, animals and villagers, carried to Minecraft 26.3 as data."""
 authors = ["Mrbysco", "ShyNieke"]
 api = "0.2"
 side = "both"
 capabilities = ["registries"]
+# Port record only — NOT shipped. The delivered package is built from
+# content/, whose horizon-mod.toml deliberately has no [native] section:
+# this is a content-only .hmod (registry kind = "mod"), and a [native]
+# section in the shipped manifest would make fetch reject it as a native
+# package (PR #1860 review). The section below records the campaign pin
+# this package was built, checked and proven at 11cd443; do not build a
+# package from this root manifest.
+[native]
+game = "26.3"
+horizon = "11cd4438f756aa5ed1fb90802dfde0cf7a9e38be"
+mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"

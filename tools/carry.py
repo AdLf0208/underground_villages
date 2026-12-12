@@ -153,10 +153,23 @@ def check(root: Path) -> int:
             continue
         if b"minecraft:chain" in raw:
             problems.append(f"{rel}: still names the renamed minecraft:chain block")
+        if b"forge:" in raw:
+            problems.append(f"{rel}: still names a Forge-only id (forge:... attribute)")
         if b"minecraft:iron_chain" in raw:
             chains.append(rel)
     for rel in sorted(CHAIN_REWRITES - set(chains)):
         problems.append(f"{rel}: missing the minecraft:iron_chain rewrite")
+
+    # The one forge-attribute template (PR #1860 review): the bat in
+    # small_house_1 must carry the 26.3 vanilla gravity/step_height ids.
+    forge_file = files.get("structure/village/underground/houses/small_house_1.nbt")
+    if forge_file is not None:
+        try:
+            raw_forge = gzip.decompress(forge_file.read_bytes())
+        except Exception:
+            raw_forge = b""
+        if b"minecraft:gravity" not in raw_forge or b"minecraft:step_height" not in raw_forge:
+            problems.append("small_house_1.nbt: missing the minecraft:gravity / minecraft:step_height conversion")
 
     # Every jigsaw target pool must exist as a carried template pool.
     pools = {rel[len("worldgen/template_pool/"):-5]
@@ -193,7 +206,8 @@ def check(root: Path) -> int:
         print(f"carry contract FAILED: {len(problems)} problem(s)")
         return 1
     print(f"OK    {TOTAL} carried files; structure=minecraft:constant -20 beard_thin; "
-          f"3 iron_chain rewrites; 26.3 state shape; {len(pools)} pools; 6 biomes; "
+          f"3 iron_chain rewrites; 1 forge-attribute conversion (small_house_1); "
+          f"26.3 state shape; {len(pools)} pools; 6 biomes; "
           f"no assets or foreign namespace")
     return 0
 

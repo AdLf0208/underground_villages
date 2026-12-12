@@ -1,15 +1,15 @@
-# Package receipt — underground_villages 0.1.0
+# Package receipt — underground_villages 0.1.1
 
 | field | value |
 |---|---|
-| version | `0.1.0` |
+| version | `0.1.1` |
 | file | `underground_villages.hmod` |
-| bytes | 238,235 |
-| sha256 | `4e2ca3f361e4a151c3bdb07acbce529c480b863785982b3b52288010ede56b8f` |
+| bytes | 238,120 |
+| sha256 | `9f2bc240c750263b4a654363d81cc26a0da4902c605e9110597cfcecb8acce90` |
 | source | this tag — the tree here is the source that produced the archive |
 | game | 26.3 |
-| horizon | `0a875da91dbb0fdcb7ba8c42c11341aa229af51a` |
-| horizon-mixins | `e59da9094f0c2fdda6c627fe9eff22dec6a906f0` |
+| horizon | `unknown` |
+| horizon-mixins | `unknown` |
 
 ## Verification of these exact bytes
 

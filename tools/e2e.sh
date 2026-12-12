@@ -2,16 +2,19 @@
 # In-game check for the Underground Villages content port (content/data tier:
 # 1 jigsaw structure, 1 structure set, 17 template pools, 1 processor list,
 # 3 placed features, 2 tags, 128 structure templates), Minecraft 26.3 at the
-# SDK campaign pin 0a875da (mixins e59da909). A content-only .hmod is loaded with
-# --dev-mod on the unmodified 0a875da control game (launcher-game.sh refuses a
-# content-only package for native-build); GAME/CTL come from that export.
+# SDK campaign pin 11cd4438f756aa5ed1fb90802dfde0cf7a9e38be (mixins
+# e59da9094f0c2fdda6c627fe9eff22dec6a906f0). A content-only .hmod is loaded
+# with --dev-mod on the shared unmodified 11cd443 game
+# (ports/_shared/bin/horizon-11cd443/, verify green); GAME/CTL default there,
+# and RES defaults to that nightly's launcher-prepared 26.3 root.
 #
 # A data-tier port's behaviour is worldgen, so the harness checks the layers a
 # `.hmod` can break without a code error:
 #
 #   1. static fidelity — tools/verify_content.py compares the carried content
-#      with the ATM10 1.21.1 jar (family counts, byte-identical templates, both
-#      recorded rewrites) and resolves every id against the packed 26.3 tables.
+#      with the ATM10 1.21.1 jar (family counts, byte-identical templates, all
+#      recorded rewrites incl. the forge-attribute conversion) and resolves
+#      every id against the packed 26.3 tables.
 #   2. the structure starts — `/locate structure` runs the carried structure
 #      set, its biome tag and its start height; an unknown id must be refused.
 #   3. the structure places — `/place structure underground_villages:underground_village`
@@ -40,15 +43,12 @@ set -euo pipefail
 
 CLONE=/home/adlf/Desktop/all_the_mods_10_rust_rewrite
 PORT=$CLONE/ports/underground_villages
-# Name the exact 0a875da control binaries, not via $SHARED: e2e-guard rewrites
-# $SHARED to the old 1d63e0a5 shared bin when it resolves this line, which would
-# wrap a ctl that cannot speak to the 0a875da game.
-CTL=${CTL:-$HOME/.cache/horizon-e2e/0a875da/control/horizon-ctl}
-GAME=${GAME:-$HOME/.cache/horizon-e2e/0a875da/control/horizon-client}
-# The 0a875da game needs the launcher-prepared 26.3 root: the older external
-# /home/adlf/Desktop/horizon/.local/horizon-client/26.3 lacks
-# block-behaviours.json::fluid_state_definitions and the game crashes on load.
-RES=${RES:-${HORIZON_RES:-$HOME/.cache/horizon-e2e/root/data/horizon-launcher/versions/nightly-2026-11-20-0a875da/.local/horizon-client/26.3}}
+SHARED=${SHARED:-$CLONE/ports/_shared/bin/horizon-11cd443}
+CTL=${CTL:-$SHARED/horizon-ctl}
+GAME=${GAME:-$SHARED/horizon-client}
+# The 11cd443 shared game needs its matching launcher-prepared 26.3 root
+# (nightly-2026-12-06-11cd443, the shared bin's source in BUILD-INFO.json).
+RES=${RES:-${HORIZON_RES:-$HOME/.cache/horizon-e2e/root/data/horizon-launcher/versions/nightly-2026-12-06-11cd443/.local/horizon-client/26.3}}
 SOCK=${SOCK:-/tmp/opencode/underground_villages-e2e.sock}
 SELFTEST=${SELFTEST:-0}
 NO_SET=${NO_SET:-0}
@@ -252,8 +252,10 @@ if [ "$NO_MOD" = 1 ]; then
     say "control: without the content mod nothing of ours exists"
     FOUND=$(locate_at "$STRUCTURE")
     echo "locate $STRUCTURE -> $FOUND"
+    # Refusal wording changed at 11cd443 ("There is no structure with type");
+    # accept either refusal, never a located site.
     case "$FOUND" in
-        "Could not find"*) ;;
+        "Could not find"*|*"no structure with type"*) ;;
         *) fail "the structure was located without the content mod: $FOUND" ;;
     esac
     BAD=$(run_cmd "place structure $STRUCTURE 0 -20 0")
@@ -279,13 +281,13 @@ echo "locate $STRUCTURE -> $SITE"
 UNKNOWN=$(locate_at underground_villages:not_a_structure)
 echo "locate underground_villages:not_a_structure -> $UNKNOWN"
 case "$UNKNOWN" in
-    "Could not find"*) ;;
+    "Could not find"*|*"no structure with type"*) ;;
     *) fail "an unknown structure id was located: $UNKNOWN" ;;
 esac
 
 if [ "$NO_SET" = 1 ]; then
     case "$SITE" in
-        "Could not find"*) echo "without worldgen/structure_set the village cannot start (it is the set that places it)" ;;
+        "Could not find"*|*"no structure with type"*) echo "without worldgen/structure_set the village cannot start (it is the set that places it)" ;;
         *) fail "counterfactual: the village was located without its structure set: $SITE" ;;
     esac
     # The structure itself is still there, so `/place` must still work: proof

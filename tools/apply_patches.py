@@ -24,12 +24,24 @@ is listed in `notes.md` and re-checked by `tools/verify_content.py`.
    `0x0014` + `minecraft:iron_chain`) and re-gzips: a byte substitution, not a
    re-encode, so every other byte of the template is untouched.
 
+3. `structure/village/underground/houses/small_house_1.nbt` (bat attributes)
+   The jar template carries two Forge-only attribute ids (PR #1860 review):
+   `forge:entity_gravity` base 0.08 and `forge:step_height_addition` base 0.0.
+   26.3 has no Forge attributes; its vanilla equivalents are
+   `minecraft:gravity` (default 0.08) and `minecraft:step_height`
+   (default 0.6). The patch converts the ids by length-prefixed byte
+   substitution and, for step height, the base double 0.0 -> 0.6, because
+   the Forge value was *additive* on vanilla's 0.6 while the vanilla
+   attribute is absolute. Intended values are unchanged; every other byte
+   of the template is untouched, and the result is re-gzipped.
+
     python3 tools/apply_patches.py --content content --jar <jar>
 """
 
 import argparse
 import gzip
 import json
+import struct
 import sys
 import zipfile
 from pathlib import Path
@@ -37,6 +49,11 @@ from pathlib import Path
 STRUCTURE = "data/underground_villages/worldgen/structure/underground_village.json"
 CHAIN = b"minecraft:chain"
 IRON_CHAIN = b"minecraft:iron_chain"
+FORGE_GRAVITY = b"forge:entity_gravity"
+VANILLA_GRAVITY = b"minecraft:gravity"
+FORGE_STEP = b"forge:step_height_addition"
+VANILLA_STEP = b"minecraft:step_height"
+FORGE_TEMPLATE = "data/underground_villages/structure/village/underground/houses/small_house_1.nbt"
 #: 1.21.1's config default, and the value the port adopts.
 START_HEIGHT = {"type": "minecraft:constant", "value": {"absolute": -20}}
 
@@ -77,6 +94,42 @@ def patch_templates(content: Path) -> list:
     return touched
 
 
+def _len_prefixed(value: bytes) -> bytes:
+    return bytes([0, len(value)]) + value
+
+
+def patch_forge_attributes(content: Path) -> list:
+    """Convert the bat's Forge-only attributes in small_house_1; idempotent.
+
+    Returns the templates touched. Raises if a Forge id appears anywhere
+    other than the one expected template, or with an unexpected count/base.
+    """
+    touched = []
+    for path in sorted(content.glob("data/underground_villages/structure/**/*.nbt")):
+        raw = gzip.decompress(path.read_bytes())
+        if b"forge:" not in raw:
+            continue
+        relative = str(path.relative_to(content))
+        if relative != FORGE_TEMPLATE:
+            raise SystemExit(f"{path}: unexpected Forge-only id outside {FORGE_TEMPLATE}")
+        if raw.count(_len_prefixed(FORGE_GRAVITY)) != 1:
+            raise SystemExit(f"{path}: expected exactly 1 forge:entity_gravity")
+        rewritten = raw.replace(_len_prefixed(FORGE_GRAVITY),
+                                  _len_prefixed(VANILLA_GRAVITY))
+        old_step = (_len_prefixed(FORGE_STEP) + b"\x06\x00\x04base"
+                    + struct.pack(">d", 0.0))
+        new_step = (_len_prefixed(VANILLA_STEP) + b"\x06\x00\x04base"
+                    + struct.pack(">d", 0.6))
+        if rewritten.count(old_step) != 1:
+            raise SystemExit(f"{path}: expected exactly 1 forge:step_height_addition base 0.0")
+        rewritten = rewritten.replace(old_step, new_step)
+        if b"forge:" in rewritten:
+            raise SystemExit(f"{path}: a Forge-only id remains after conversion")
+        path.write_bytes(gzip.compress(rewritten, mtime=0))
+        touched.append(relative)
+    return touched
+
+
 def jar_licence(jar: Path) -> dict:
     """The licence the jar itself declares, so the record cites the file."""
     with zipfile.ZipFile(jar) as archive:
@@ -106,9 +159,11 @@ def main(argv=None) -> int:
 
     structure = patch_structure(args.content)
     templates = patch_templates(args.content)
+    forge_templates = patch_forge_attributes(args.content)
     report = {
         "start_height": structure,
         "templates_rewritten": templates,
+        "forge_attributes_rewritten": forge_templates,
     }
     if args.jar:
         report["jar_licence"] = jar_licence(args.jar)
@@ -117,8 +172,10 @@ def main(argv=None) -> int:
         print("start_height: underground_villages:constant -> minecraft:constant absolute -20")
     for name in templates:
         print(f"chain -> iron_chain: {name}")
-    if structure == "already patched" and not templates:
-        print("nothing to do: the content already carries both rewrites")
+    for name in forge_templates:
+        print(f"forge attributes -> minecraft:gravity/step_height: {name}")
+    if structure == "already patched" and not templates and not forge_templates:
+        print("nothing to do: the content already carries all rewrites")
     return 0
 
 

@@ -1,5 +1,50 @@
 # Underground Villages — SDK migration validation (v0.1.0, first publication)
 
+## 0.1.1 kind-fix recut at `11cd443` (2026-12-12)
+
+Pin **`11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`** + mixins
+`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`. Triage (licence gate, main/PR
+entries, staged archive): `../_shared/evidence/underground_villages/repin-11cd443/triage.md`.
+
+- Kind: main and PR #1860 head already `kind = "mod"` with the 0.1.0 digest
+  `4e2ca3f3…8b8f`; the shipped manifest has no `[native]` (content-only).
+  The root manifest's `[native]` table records the pin only and is not shipped.
+- Change: bat attributes in `small_house_1.nbt` converted
+  (`forge:entity_gravity` 0.08 → `minecraft:gravity` 0.08;
+  `forge:step_height_addition` 0.0 → `minecraft:step_height` 0.6), plus
+  version 0.1.0 → 0.1.1. RED first (`data-contract-forge-red.log`,
+  `verify-content-forge-red.log`), then GREEN (`data-contract.log`,
+  `verify-content.log`, both exit 0 at the `11cd443` resource root).
+- Package: `underground_villages.hmod` **0.1.1, 238,120 B, 156 entries,
+  SHA-256 `9f2bc240c750263b4a654363d81cc26a0da4902c605e9110597cfcecb8acce90`**,
+  built twice in local slots (`tools/package.sh`, `BUILD_LOCAL=1` — the
+  remote runner lacks GLIBC_2.44 for the shared `cargo-horizon-mod`),
+  second build `cmp`-identical to the first. `cargo horizon-mod check`:
+  `0.1.1 (mod, API 0.2, both), 238120 bytes, SHA-256 9f2bc240…cce90, no
+  code: content only`, exit 0 (`repin-11cd443/ladder-check.log`).
+- `fits --build 11cd4438…`: *"is a content mod, with no code to check
+  against a build; `fits` doesn't apply"*, **exit 2** (same slot lease).
+- `verify-sdk-package.py underground_villages` → **1/1 verified**, exit 0
+  (package, content-only, check, fits, skills).
+- In-game legs on the shared `11cd443` game (one local lease per run;
+  logs in `repin-11cd443/` and `underground_villages-e2e/`):
+  default **PASS + EXIT:0** (locate `[144, ~, -480]`; `/place` at
+  `656 -20 32`: 894 cut copper stairs, 209 cyan terracotta, 58 black
+  stained panes read back in place; 15 villagers; control chunk 0/0;
+  unknown id refused); `NO_MOD=1` **PASS + EXIT:0** (id refused without
+  the content, vanilla igloo places); `SELFTEST=1` **FAIL + EXIT:1**
+  (false 0-stairs assertion); `NO_SET=1` **PASS + EXIT:0**;
+  `RAW=1` **PASS + EXIT:0** (jar height type refused, patch locates).
+  First-run harness RED (locate-refusal wording changed at this pin) is
+  preserved as `e2e-*-locate-wording-red.log`; assertions now accept
+  either refusal wording.
+- Acceptance gates: `check-e2e-logs.py underground_villages --strict`
+  → EXIT:0; `check-slice.py underground_villages --strict` → EXIT:0
+  (`ok … pin, ladder, both verdicts, notes`); `check-skills.py --notes
+  ports/underground_villages --strict` → PASS.
+
+The 0.1.0 record below is retained as history.
+
 Pin **`0a875da91dbb0fdcb7ba8c42c11341aa229af51a`**, mixins
 **`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`**, game 26.3, SDK `api = "0.2"`,
 package format 6. The retired `1d63e0a5` port's findings and carried data were

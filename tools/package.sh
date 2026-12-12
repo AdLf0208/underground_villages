@@ -14,7 +14,13 @@ set -euo pipefail
 
 PORT=$(cd "$(dirname "$0")/.." && pwd)
 CAMPAIGN=$(cd "$PORT/../.." && pwd)
-HORIZON=${HORIZON:-$CAMPAIGN/ports/_shared/pins/horizon-1d63e0a}
+HORIZON=${HORIZON:-$CAMPAIGN/ports/_shared/pins/horizon-11cd443}
+export HORIZON_SDK_BASE=${HORIZON_SDK_BASE:-$CAMPAIGN/ports/_shared/sdk/11cd443/channel}
+# Prefer the shared 11cd443 cargo-horizon-mod; fall back to building it from
+# the pin checkout in tool() below.
+if [ -z "${CARGO_HORIZON_MOD:-}" ] && [ -x "$CAMPAIGN/ports/_shared/bin/horizon-11cd443/cargo-horizon-mod" ]; then
+    CARGO_HORIZON_MOD=$CAMPAIGN/ports/_shared/bin/horizon-11cd443/cargo-horizon-mod
+fi
 ID=$(basename "$PORT")
 LOGS=$PORT/target/ladder
 mkdir -p "$LOGS"
@@ -37,6 +43,8 @@ cp "$PORT/content/target/horizon-mod/$ID.hmod" "$PORT/content/$ID.hmod"
 
 echo "== notices ==" | tee -a "$LOGS/package.log"
 python3 "$PORT/tools/notice.py" "$PORT/content/$ID.hmod" | tee -a "$LOGS/package.log"
+cp "$PORT/content/$ID.hmod" "$PORT/$ID.hmod"
+cmp "$PORT/content/$ID.hmod" "$PORT/$ID.hmod" && echo "cmp identical: content/ and port-root delivered .hmod"
 
 echo "== check ==" | tee -a "$LOGS/package.log"
 (cd "$PORT/content" && tool check "$ID.hmod") 2>&1 | tee -a "$LOGS/package.log"
