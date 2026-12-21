@@ -47,7 +47,7 @@ with the surrounding chunks loaded.
   `VALIDATION.md`).
 - `content/horizon-mod.toml` — the shipped flat SDK manifest (content-only,
   no `[native]`); the root `horizon-mod.toml` mirrors it and records the
-  `11cd443` pin for the port record only. The carried `data/` tree is in
+  `7ec3f5b` pin for the port record only. The carried `data/` tree is in
   `content/`.
 - `tools/` — the data-contract and jar-fidelity checkers and the in-game
   harness.

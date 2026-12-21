@@ -14,12 +14,13 @@ set -euo pipefail
 
 PORT=$(cd "$(dirname "$0")/.." && pwd)
 CAMPAIGN=$(cd "$PORT/../.." && pwd)
-HORIZON=${HORIZON:-$CAMPAIGN/ports/_shared/pins/horizon-11cd443}
-export HORIZON_SDK_BASE=${HORIZON_SDK_BASE:-$CAMPAIGN/ports/_shared/sdk/11cd443/channel}
-# Prefer the shared 11cd443 cargo-horizon-mod; fall back to building it from
-# the pin checkout in tool() below.
-if [ -z "${CARGO_HORIZON_MOD:-}" ] && [ -x "$CAMPAIGN/ports/_shared/bin/horizon-11cd443/cargo-horizon-mod" ]; then
-    CARGO_HORIZON_MOD=$CAMPAIGN/ports/_shared/bin/horizon-11cd443/cargo-horizon-mod
+HORIZON=${HORIZON:-$CAMPAIGN/ports/_shared/pins/horizon-7ec3f5b}
+export HORIZON_SDK_BASE=${HORIZON_SDK_BASE:-$CAMPAIGN/ports/_shared/sdk/7ec3f5b/channel}
+# Prefer a prebuilt cargo-horizon-mod at the pin (CARGO_HORIZON_MOD or the
+# shared ~/.cargo/bin copy, marker 7ec3f5b46c...); fall back to building it
+# from the pin checkout in tool() below.
+if [ -z "${CARGO_HORIZON_MOD:-}" ] && [ -x "$HOME/.cargo/bin/cargo-horizon-mod" ]; then
+    CARGO_HORIZON_MOD=$HOME/.cargo/bin/cargo-horizon-mod
 fi
 ID=$(basename "$PORT")
 LOGS=$PORT/target/ladder

@@ -2,10 +2,10 @@
 # In-game check for the Underground Villages content port (content/data tier:
 # 1 jigsaw structure, 1 structure set, 17 template pools, 1 processor list,
 # 3 placed features, 2 tags, 128 structure templates), Minecraft 26.3 at the
-# SDK campaign pin 11cd4438f756aa5ed1fb90802dfde0cf7a9e38be (mixins
+# SDK campaign pin 7ec3f5b46c2cd06bff377e8080bffef3e7edff19 (mixins
 # e59da9094f0c2fdda6c627fe9eff22dec6a906f0). A content-only .hmod is loaded
-# with --dev-mod on the shared unmodified 11cd443 game
-# (ports/_shared/bin/horizon-11cd443/, verify green); GAME/CTL default there,
+# with --dev-mod on the shared unmodified 7ec3f5b game
+# (ports/_shared/bin/horizon-7ec3f5b/, verify green); GAME/CTL default there,
 # and RES defaults to that nightly's launcher-prepared 26.3 root.
 #
 # A data-tier port's behaviour is worldgen, so the harness checks the layers a
@@ -38,21 +38,45 @@
 #                the worldgen bundle cannot decode the structure. The launch
 #                must fail on it, and the same launch with the rewrite must
 #                come up and locate the village.
+#   ZOMBIE=1     the zombie variant, individually asserted: place the two
+#                `zombie/villagers/*` templates (census: 1 zombie_villager
+#                each) and a zombie house template at Y=-20, count
+#                `minecraft:zombie_villager` entities type-filtered and read
+#                house blocks back; a control chunk with nothing placed
+#                holds 0. With SELFTEST=1 the zombie count assertion is
+#                inverted (asserts 0 where 1 stands) and must fail EXIT:1.
+#   ROLL=1       natural zombie-variant roll over DISTINCT CHUNKS: at pin
+#                7ec3f5b `/place structure` seeds its random from world seed
+#                + chunk only (structure/start.rs set_large_feature_seed),
+#                so re-placing at ONE origin redraws the identical village.
+#                This leg scans a 16x16 chunk grid (chunk origins, kill-reset
+#                census between attempts, natural spawns silenced) up to
+#                ROLL_CAP (default 240) DISTINCT chunks until a village
+#                contains a zombie_villager (profession nitwit/none).
+#                Found and capped outcomes are distinguished in the
+#                ROLL_OUTCOME line; SELFTEST=1 inverts either outcome.
 #   SKIP_VERIFY=1 skips the jar comparison (debugging only).
 set -euo pipefail
 
-CLONE=/home/adlf/Desktop/all_the_mods_10_rust_rewrite
-PORT=$CLONE/ports/underground_villages
-SHARED=${SHARED:-$CLONE/ports/_shared/bin/horizon-11cd443}
+CLONE=${CLONE:-$PWD}
+PORT=${PORT:-$CLONE}
+SHARED=${SHARED:-$CLONE/ports/_shared/bin/horizon-7ec3f5b}
 CTL=${CTL:-$SHARED/horizon-ctl}
 GAME=${GAME:-$SHARED/horizon-client}
-# The 11cd443 shared game needs its matching launcher-prepared 26.3 root
-# (nightly-2026-12-06-11cd443, the shared bin's source in BUILD-INFO.json).
-RES=${RES:-${HORIZON_RES:-$HOME/.cache/horizon-e2e/root/data/horizon-launcher/versions/nightly-2026-12-06-11cd443/.local/horizon-client/26.3}}
+# The 7ec3f5b shared game needs its matching launcher-prepared 26.3 root
+# (nightly-2026-12-13-7ec3f5b, the shared bin's source in BUILD-INFO.json).
+RES=${RES:-${HORIZON_RES:-$HOME/.cache/horizon-e2e/root/data/horizon-launcher/versions/nightly-2026-12-13-7ec3f5b/.local/horizon-client/26.3}}
 SOCK=${SOCK:-/tmp/opencode/underground_villages-e2e.sock}
+# Where the legs write their frames (the workflow sets SHOT_DIR to its
+# e2e-shots artifact dir; a local run keeps frames out of the evidence tree,
+# which must hold no PNGs).
+SHOT_DIR=${SHOT_DIR:-/tmp/opencode/underground_villages-shots}
 SELFTEST=${SELFTEST:-0}
 NO_SET=${NO_SET:-0}
 NO_MOD=${NO_MOD:-0}
+ZOMBIE=${ZOMBIE:-0}
+ROLL=${ROLL:-0}
+ROLL_CAP=${ROLL_CAP:-240}
 RAW=${RAW:-0}
 SKIP_VERIFY=${SKIP_VERIFY:-0}
 SEED=20261105
@@ -66,6 +90,16 @@ STRUCTURE=underground_villages:underground_village
 say() { echo "== $* =="; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ctl() { "$CTL" --socket "$SOCK" "$@"; }
+# Vision evidence in the same default leg (owner ruling 2026-12-19): --offscreen
+# still renders, so each frame is written to $SHOT_DIR, read-open afterwards
+# against the parsed assertions, and discarded. The SELFTEST suffix keeps the
+# inverted leg's frames apart from the default leg's.
+shot() { # name
+    local file="$SHOT_DIR/$1-s${SELFTEST}.png"
+    mkdir -p "$SHOT_DIR"
+    ctl screenshot "$file" > /dev/null || fail "ctl screenshot failed: $file"
+    echo "screenshot: $file ($(stat -c %s "$file") B)"
+}
 # Run a game command and return what it said: chat text on success, the error
 # text on failure. It never aborts the script, so a reply is always printed and
 # the assertions below decide.
@@ -177,6 +211,10 @@ if [ "$RAW" = 1 ]; then
         "The nearest $STRUCTURE is at ["*) ;;
         *) fail "the patched content launched but the village does not locate: $SITE" ;;
     esac
+    if [ "$SELFTEST" = 1 ]; then
+        echo "RAW SELFTEST: the patched content locates the village ($SITE); this run asserts it does not"
+        fail "RAW SELFTEST run: the false assertion (patched content does not locate) failed the run, as required (observed locate: $SITE)"
+    fi
     echo "PASS: the jar's own start_height type stops world generation (the server refuses the"
     echo "bundle on it); the port's rewrite to minecraft:constant absolute -20 is what makes the"
     echo "same launch load the world and locate the village"
@@ -274,6 +312,215 @@ if [ "$NO_MOD" = 1 ]; then
     exit 0
 fi
 
+# ------------------------------------------------------------ ZOMBIE variant
+# The zombie variant individually asserted (weight 1/50 in natural
+# generation, so the headline village leg never proves it): the two
+# templates that carry a zombie villager — census over the carried NBTs
+# (tools/nbt.py): zombie/villagers/nitwit and .../unemployed each carry
+# exactly 1 minecraft:zombie_villager and no other template does; every
+# zombie house/street template carries 0 entities. Placed at Y=-20 (dark:
+# a zombie villager burns in daylight) with /place template, which spawns
+# the template's entities at the site.
+if [ "$ZOMBIE" = 1 ]; then
+    say "zombie variant: zombie_villager templates and a zombie house, individually placed"
+    # Natural spawns are silenced for this leg only, so the census counts
+    # below are exact (template entities spawn directly from the placed
+    # template, unaffected): ambient zombie_villagers otherwise spawn in
+    # the dark forceloaded chunks during the long settles (observed 2 in
+    # the control chunk, run 49585069987).
+    echo "gamerule spawn_mobs false -> $(run_cmd "gamerule spawn_mobs false")"
+    echo "gamerule spawn_monsters false -> $(run_cmd "gamerule spawn_monsters false")"
+    ctl wait 20 > /dev/null
+    ZV=minecraft:zombie_villager
+    zombie_count() { ctl entities 64 "$ZV" | count_type "$ZV"; }
+
+    # Site A: nitwit (census: exactly 1 zombie_villager).
+    forceload_area 656 32 112
+    teleport_to 664.5 -20 40.5
+    settle 600
+    near 664.5 -20 40.5 8 || fail "the player did not reach zombie site A (664 -20 32)"
+    BEFORE=$(zombie_count)
+    echo "ZOMBIE_CENSUS before nitwit place: zombie_villager within 64 = $BEFORE"
+    [ "$BEFORE" = 0 ] || fail "zombie_villagers already at site A before any placement: $BEFORE"
+    PLACED=$(run_cmd "place template underground_villages:village/underground/zombie/villagers/nitwit 656 -20 32")
+    echo "place template underground_villages:village/underground/zombie/villagers/nitwit 656 -20 32 -> $PLACED"
+    case "$PLACED" in
+        *"no template"*|*"There is no"*|*"Unknown"*|*"unknown"*|*"[object"*|*"Failed"*|*"failed"*) fail "nitwit template did not place: $PLACED" ;;
+    esac
+    ctl wait 40 > /dev/null
+    # Exact census discriminator: the template entity (profession nitwit,
+    # spawned at the template origin) — ambient zombie_villagers can spawn
+    # in the same dark forceloaded chunks, so the total is reported exact
+    # but the census assertion counts profession+proximity matches.
+    ctl entities 64 "$ZV" > "$SCRATCH/zombie-nitwit-entities.json" 2>/dev/null || true
+    cat "$SCRATCH/zombie-nitwit-entities.json" 2>/dev/null || true
+    NITWIT_N=$(zombie_count)
+    NITWIT_MATCH=$(jq --arg prof nitwit --argjson x 656 --argjson y -20 --argjson z 32 \
+        '[.entities[] | select(.type == "minecraft:zombie_villager" and .villager.profession == $prof
+           and ((.pos[0]-$x)*(.pos[0]-$x) + (.pos[1]-$y)*(.pos[1]-$y) + (.pos[2]-$z)*(.pos[2]-$z)) <= 256)] | length' \
+        "$SCRATCH/zombie-nitwit-entities.json" 2>/dev/null || echo -1)
+    echo "ZOMBIE_CENSUS nitwit template: zombie_villager within 64 = $NITWIT_N total, nitwit-profession within 16 of origin = $NITWIT_MATCH (template census 1 nitwit)"
+    [ "$NITWIT_N" = 1 ] || fail "nitwit template spawned $NITWIT_N zombie_villagers total (natural spawning silenced; census is 1)"
+    [ "$NITWIT_MATCH" = 1 ] || fail "nitwit template matched $NITWIT_MATCH zombie_villagers (profession nitwit, within 16 of origin), census is 1"
+
+    # Site B: unemployed (census: exactly 1 zombie_villager).
+    forceload_area 912 32 112
+    teleport_to 920.5 -20 40.5
+    settle 600
+    near 920.5 -20 40.5 8 || fail "the player did not reach zombie site B (912 -20 32)"
+    PLACED=$(run_cmd "place template underground_villages:village/underground/zombie/villagers/unemployed 912 -20 32")
+    echo "place template underground_villages:village/underground/zombie/villagers/unemployed 912 -20 32 -> $PLACED"
+    case "$PLACED" in
+        *"no template"*|*"There is no"*|*"Unknown"*|*"unknown"*|*"Failed"*|*"failed"*) fail "unemployed template did not place: $PLACED" ;;
+    esac
+    ctl wait 40 > /dev/null
+    ctl entities 64 "$ZV" > "$SCRATCH/zombie-unemployed-entities.json" 2>/dev/null || true
+    cat "$SCRATCH/zombie-unemployed-entities.json" 2>/dev/null || true
+    UNEMP_N=$(zombie_count)
+    UNEMP_MATCH=$(jq --arg prof none --argjson x 912 --argjson y -20 --argjson z 32 \
+        '[.entities[] | select(.type == "minecraft:zombie_villager" and .villager.profession == $prof
+           and ((.pos[0]-$x)*(.pos[0]-$x) + (.pos[1]-$y)*(.pos[1]-$y) + (.pos[2]-$z)*(.pos[2]-$z)) <= 256)] | length' \
+        "$SCRATCH/zombie-unemployed-entities.json" 2>/dev/null || echo -1)
+    echo "ZOMBIE_CENSUS unemployed template: zombie_villager within 64 = $UNEMP_N total, none-profession within 16 of origin = $UNEMP_MATCH (template census 1 unemployed)"
+    [ "$UNEMP_N" = 1 ] || fail "unemployed template spawned $UNEMP_N zombie_villagers total (natural spawning silenced; census is 1)"
+    [ "$UNEMP_MATCH" = 1 ] || fail "unemployed template matched $UNEMP_MATCH zombie_villagers (profession none, within 16 of origin), census is 1"
+
+    # Site C: a zombie house's own blocks (census: 49 cut copper stairs;
+    # houses carry no entities, villagers come from the templates above).
+    forceload_area 1168 32 112
+    teleport_to 1176.5 -20 40.5
+    settle 600
+    near 1176.5 -20 40.5 8 || fail "the player did not reach zombie site C (1168 -20 32)"
+    PLACED=$(run_cmd "place template underground_villages:village/underground/zombie/houses/small_house_1 1168 -20 32")
+    echo "place template underground_villages:village/underground/zombie/houses/small_house_1 1168 -20 32 -> $PLACED"
+    case "$PLACED" in
+        *"no template"*|*"There is no"*|*"Unknown"*|*"unknown"*|*"Failed"*|*"failed"*) fail "zombie small_house_1 template did not place: $PLACED" ;;
+    esac
+    ctl wait 20 > /dev/null
+    STAIRS_REPLY=$(ctl find-block minecraft:cut_copper_stairs 48)
+    STAIRS=$(echo "$STAIRS_REPLY" | count_block minecraft:cut_copper_stairs)
+    echo "ZOMBIE_CENSUS zombie small_house_1: cut_copper_stairs within 48 = $STAIRS (template census 49)"
+    [ "$STAIRS" -ge 1 ] || fail "the placed zombie house wrote no cut copper stairs"
+    read -r bx by bz <<<"$(echo "$STAIRS_REPLY" | jq -r '.nearest[0].pos | @tsv')"
+    read_back=$(ctl block "$bx" "$by" "$bz" | jq -r '.block')
+    echo "ZOMBIE_CENSUS zombie small_house_1 readback: ctl block $bx $by $bz -> $read_back"
+    case "$read_back" in
+        minecraft:cut_copper_stairs*) ;;
+        *) fail "cut_copper_stairs at $bx $by $bz reads $read_back" ;;
+    esac
+
+    # Control chunk D: nothing placed here.
+    forceload_area 1424 32 96
+    teleport_to 1432.5 -20 40.5
+    settle 600
+    near 1432.5 -20 40.5 8 || fail "the player did not reach the zombie control chunk (1424 -20 32)"
+    CTRL=$(zombie_count)
+    echo "ZOMBIE_CENSUS control chunk: zombie_villager within 64 = $CTRL (nothing placed here)"
+    [ "$CTRL" = 0 ] || fail "the zombie control chunk holds $CTRL zombie_villagers with nothing placed"
+
+    # ---------------------------------------------------------- SELFTEST
+    if [ "$SELFTEST" = 1 ]; then
+        say "ZOMBIE SELFTEST: a deliberately false assertion must fail the run"
+        teleport_to 664.5 -20 40.5
+        settle 600
+        got=$(ctl entities 64 "$ZV" 2>/dev/null | jq --arg prof nitwit --argjson x 656 --argjson y -20 --argjson z 32 \
+            '[.entities[] | select(.type == "minecraft:zombie_villager" and .villager.profession == $prof
+               and ((.pos[0]-$x)*(.pos[0]-$x) + (.pos[1]-$y)*(.pos[1]-$y) + (.pos[2]-$z)*(.pos[2]-$z)) <= 256)] | length' 2>/dev/null || echo -1)
+        echo "ZOMBIE_CENSUS SELFTEST: nitwit zombie_villagers at the nitwit site = $got; this run asserts 0"
+        [ "$got" = 0 ] || fail "ZOMBIE SELFTEST run: the false assertion (0 zombie_villagers) failed the run, as required (observed $got)"
+        echo "ZOMBIE SELFTEST run did not fail: the assertion is vacuous" >&2
+        exit 2
+    fi
+
+    echo "PASS: the zombie variant is individually asserted: both zombie_villager templates spawn exactly their census entity (1 each) at Y=-20, a zombie house's blocks read back at their own positions, and a chunk with no placement holds no zombie villager"
+    exit 0
+fi
+
+# ---------------------------------------------------------- ROLL (natural zombie variant, distinct chunks)
+# Pool-governance census (tools/pool_census.py) + pin mechanism:
+#  - start pick: structure start_pool town_centers, zombie elements weight
+#    4 of 204 per DISTINCT chunk (place_start random_template). Normal
+#    starts cannot reach zombie/villagers/* at all (census BFS: normal
+#    street->house->villagers pools only); zombie starts reach them via
+#    zombie/streets -> zombie/houses -> zombie/villagers jigsaw pools.
+#  - `/place structure POS` derives chunk = POS>>4 and seeds the assembly
+#    random from (world seed, chunk) only (horizon-client place.rs,
+#    horizon-world structure/start.rs set_large_feature_seed) — re-placing
+#    at one origin redraws the identical village, so attempts MUST scan
+#    distinct chunks. Grid: chunk origins (41..56, 2..17) = 256 chunks;
+#    cap 240 distinct chunks: P(no zombie start in 240 | p=4/204) = 0.86%.
+#    Conditional attach given a zombie start is NOT asserted from the
+#    census (fit/depth dynamics); found/capped are pre-registered honest
+#    outcomes, SELFTEST inverts either. Kill-reset (global selector)
+#    isolates each attempt's census; natural spawns silenced.
+if [ "$ROLL" = 1 ]; then
+    say "natural zombie roll: distinct-chunk scan until a zombie villager spawns (cap $ROLL_CAP distinct chunks)"
+    echo "gamerule spawn_mobs false -> $(run_cmd "gamerule spawn_mobs false")"
+    echo "gamerule spawn_monsters false -> $(run_cmd "gamerule spawn_monsters false")"
+    ctl wait 20 > /dev/null
+    ZV=minecraft:zombie_villager
+    # Grid blocks x 656..911, z 32..287; forceload with the proven 112-block
+    # margin around the whole grid so every start box is loaded.
+    forceload_area 784 160 240
+    teleport_to 664.5 -20 40.5
+    settle 600
+    near 664.5 -20 40.5 8 || fail "the player did not reach the roll grid (656 -20 32)"
+    [ "$ROLL_CAP" -le 256 ] || fail "ROLL_CAP=$ROLL_CAP exceeds the 256 distinct grid chunks"
+    FOUND=0; FOUND_N=0; FOUND_AT=0; FOUND_CHUNK=""
+    attempt=1
+    while [ "$attempt" -le "$ROLL_CAP" ]; do
+        idx=$((attempt - 1))
+        cx=$((41 + idx % 16)); cz=$((2 + idx / 16))
+        ox=$((cx * 16)); oz=$((cz * 16))
+        teleport_to "$((ox + 8)).5" -20 "$((oz + 8)).5" > /dev/null
+        ctl wait 10 > /dev/null
+        if [ "$attempt" -gt 1 ]; then
+            echo "ROLL_ATTEMPT reset before attempt $attempt chunk=($cx,$cz): $(run_cmd "kill @e[type=minecraft:zombie_villager]")"
+            ctl wait 10 > /dev/null
+        fi
+        BEFORE_ENT=$(ctl entities 128 "$ZV" 2>/dev/null) || fail "attempt $attempt chunk=($cx,$cz): entities census failed before place"
+        printf '%s' "$BEFORE_ENT" | jq -e . > /dev/null 2>&1 || fail "attempt $attempt chunk=($cx,$cz): entities census invalid before place: $BEFORE_ENT"
+        BEFORE=$(printf '%s' "$BEFORE_ENT" | jq '[.entities[] | select(.type == "minecraft:zombie_villager" and (.villager.profession == "nitwit" or .villager.profession == "none"))] | length')
+        [ "$BEFORE" = 0 ] || fail "attempt $attempt chunk=($cx,$cz): $BEFORE profession-matched zombie_villagers present BEFORE place (kill-reset isolation broken)"
+        PLACED=$(run_cmd "place structure $STRUCTURE $ox -20 $oz")
+        case "$PLACED" in
+            Generated\ structure\ \"underground_villages:underground_village\"*) ;;
+            *) fail "roll attempt $attempt chunk=($cx,$cz): the structure did not place at $ox -20 $oz: $PLACED" ;;
+        esac
+        ctl wait 20 > /dev/null
+        ENT=$(ctl entities 128 "$ZV" 2>/dev/null) || fail "roll attempt $attempt chunk=($cx,$cz): entities census failed"
+        printf '%s' "$ENT" | jq -e . > /dev/null 2>&1 || fail "roll attempt $attempt chunk=($cx,$cz): entities census invalid: $ENT"
+        N=$(printf '%s' "$ENT" | count_type "$ZV")
+        PROF=$(printf '%s' "$ENT" | jq '[.entities[] | select(.type == "minecraft:zombie_villager" and (.villager.profession == "nitwit" or .villager.profession == "none"))] | length')
+        echo "ROLL_ATTEMPT $attempt chunk=($cx,$cz) origin=$ox -20 $oz: zombie_villager within 128 = $N (profession-matched $PROF)"
+        if [ "$PROF" -ge 1 ] 2>/dev/null; then
+            FOUND=1; FOUND_N=$N; FOUND_AT=$attempt; FOUND_CHUNK="($cx,$cz)"; break
+        fi
+        attempt=$((attempt + 1))
+    done
+    if [ "$FOUND" = 1 ]; then
+        echo "ROLL_OUTCOME=found attempt=$FOUND_AT chunk=$FOUND_CHUNK count=$FOUND_N cap=$ROLL_CAP distinct_chunks=$FOUND_AT"
+    else
+        echo "ROLL_OUTCOME=capped attempts=$ROLL_CAP count=0 cap=$ROLL_CAP distinct_chunks=$ROLL_CAP"
+    fi
+    if [ "$SELFTEST" = 1 ]; then
+        if [ "$FOUND" = 1 ]; then
+            got=$FOUND_N
+            echo "ROLL SELFTEST: zombie_villagers at the found village = $got; this run asserts 0"
+            fail "ROLL SELFTEST run: the false assertion (0 zombie_villagers) failed the run, as required (observed $got at attempt $FOUND_AT chunk=$FOUND_CHUNK)"
+        else
+            echo "ROLL SELFTEST: zombie_villagers after $ROLL_CAP distinct chunks = 0; this run asserts >=1"
+            fail "ROLL SELFTEST run: the false assertion (>=1 zombie_villager) failed the run, as required (observed 0 after $ROLL_CAP distinct chunks)"
+        fi
+    fi
+    if [ "$FOUND" = 1 ]; then
+        echo "PASS: natural zombie roll found at attempt $FOUND_AT chunk=$FOUND_CHUNK (count $FOUND_N; every earlier distinct chunk 0)"
+    else
+        echo "PASS: natural zombie roll capped honestly at $ROLL_CAP distinct chunks (all zero; zombie start pick 4/204 per distinct chunk, attach not observed)"
+    fi
+    exit 0
+fi
+
 # ------------------------------------------------------------------ worldgen
 say "worldgen: the carried structure set locates the village"
 SITE=$(locate_at "$STRUCTURE")
@@ -309,6 +556,12 @@ if [ "$NO_SET" = 1 ]; then
     STAIRS=$(ctl find-block minecraft:cut_copper_stairs 64 | count_block minecraft:cut_copper_stairs)
     echo "cut copper stairs within 64 blocks of the origin: $STAIRS"
     [ "$STAIRS" -ge 1 ] || fail "the placed structure wrote no cut copper stairs"
+    if [ "$SELFTEST" = 1 ]; then
+        echo "NO_SET SELFTEST: cut copper stairs at the placed village = $STAIRS; this run asserts 0"
+        [ "$STAIRS" = 0 ] || fail "NO_SET SELFTEST run: the false assertion (0 cut copper stairs) failed the run, as required (observed $STAIRS)"
+        echo "NO_SET SELFTEST run did not fail: the assertion is vacuous" >&2
+        exit 2
+    fi
     echo "PASS: the structure set is what makes the village generate naturally (its biome tag, spread and salt), while the structure itself still places on command"
     exit 0
 fi
@@ -368,6 +621,9 @@ for block in minecraft:cut_copper_stairs minecraft:cyan_terracotta minecraft:bla
         "$block"*) ;;
         *) fail "$block at $bx $by $bz reads $read_back" ;;
     esac
+    if [ "$block" = minecraft:cut_copper_stairs ]; then
+        STAIRS_POS="$bx $by $bz"
+    fi
 done
 echo "the village's cut copper stairs, cyan terracotta and black stained glass panes are in the world at their own positions"
 
@@ -378,6 +634,16 @@ echo "villagers within 64 blocks: $VILLAGERS"
 ctl entities 64 | jq -c '[.entities[] | .type] | group_by(.) | map({(.[0]): length}) | add' >&2 || true
 [ "$VILLAGERS" -ge 1 ] || fail "the placed village spawned no villager"
 echo "the village's villagers are entities in the world ($VILLAGERS)"
+
+# Vision evidence in the same default leg: the village just asserted, then the
+# same view aimed at the cut copper stairs it read back (a visible block of
+# ours), so a reader can compare the frame with the parsed counts.
+say "capture frames of the placed village (vision evidence, same default leg)"
+shot village
+read -r SX SY SZ <<<"$STAIRS_POS"
+ctl look-at block "$SX" "$SY" "$SZ" > /dev/null 2>&1 || echo "look-at block $SX $SY $SZ reported $?"
+ctl wait 20 > /dev/null 2>&1 || true
+shot village-stairs
 
 # The villagers must come from *our* structure: count them before placing again
 # in a control chunk where no village is placed.
@@ -411,6 +677,8 @@ ctl wait 10 > /dev/null
 IGLOO_STAIRS=$(ctl find-block minecraft:cut_copper_stairs 48 | count_block minecraft:cut_copper_stairs)
 echo "after placing a vanilla igloo: $IGLOO_STAIRS cut copper stairs (still none: that is not our village)"
 [ "$IGLOO_STAIRS" = 0 ] || fail "the vanilla igloo produced $IGLOO_STAIRS cut copper stairs"
+say "capture a frame of the control chunk (vision evidence, same default leg)"
+shot control
 
 say "log: no underground_villages worldgen warning (missing template, unknown pool, refused structure)"
 ctl logs --lines 8000 > "$SCRATCH/game.log" 2>/dev/null || true
